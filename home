@@ -1,0 +1,379 @@
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { z } from 'zod';
+
+const propertySchema = z.object({
+  title: z.string().min(3, 'Título deve ter no mínimo 3 caracteres').max(100),
+  price: z.string().min(1, 'Preço é obrigatório').max(50),
+  type: z.string().min(2, 'Tipo é obrigatório').max(50),
+  address: z.string().min(5, 'Endereço deve ter no mínimo 5 caracteres').max(200),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  bedrooms: z.number().min(0).max(50),
+  area: z.number().min(1).max(10000),
+});
+
+interface Property {
+  id: string;
+  title: string;
+  price: string;
+  type: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  bedrooms: number;
+  area: number;
+}
+
+const Admin = () => {
+  const [user, setUser] = useState<any>(null);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [formData, setFormData] = useState({
+    title: '',
+    price: '',
+    type: 'Apartamento',
+    address: '',
+    latitude: -23.5505,
+    longitude: -46.6333,
+    bedrooms: 2,
+    area: 100,
+  });
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  useEffect(() => {
+    checkUser();
+    loadProperties();
+  }, []);
+
+  const checkUser = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      navigate('/auth');
+      return;
+    }
+    setUser(session.user);
+    setLoading(false);
+  };
+
+  const loadProperties = async () => {
+    const { data, error } = await supabase
+      .from('properties')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Erro ao carregar propriedades',
+        description: error.message,
+      });
+      return;
+    }
+
+    setProperties(data || []);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    try {
+      const validation = propertySchema.safeParse({
+        ...formData,
+        latitude: Number(formData.latitude),
+        longitude: Number(formData.longitude),
+        bedrooms: Number(formData.bedrooms),
+        area: Number(formData.area),
+      });
+
+      if (!validation.success) {
+        toast({
+          variant: 'destructive',
+          title: 'Erro de validação',
+          description: validation.error.errors[0].message,
+        });
+        return;
+      }
+
+      const propertyData = {
+        ...formData,
+        latitude: Number(formData.latitude),
+        longitude: Number(formData.longitude),
+        bedrooms: Number(formData.bedrooms),
+        area: Number(formData.area),
+        created_by: user?.id,
+      };
+
+      if (editingId) {
+        const { error } = await supabase
+          .from('properties')
+          .update(propertyData)
+          .eq('id', editingId);
+
+        if (error) throw error;
+
+        toast({ title: 'Propriedade atualizada com sucesso!' });
+        setEditingId(null);
+      } else {
+        const { error } = await supabase.from('properties').insert([propertyData]);
+
+        if (error) throw error;
+
+        toast({ title: 'Propriedade adicionada com sucesso!' });
+      }
+
+      setFormData({
+        title: '',
+        price: '',
+        type: 'Apartamento',
+        address: '',
+        latitude: -23.5505,
+        longitude: -46.6333,
+        bedrooms: 2,
+        area: 100,
+      });
+      loadProperties();
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Erro',
+        description: error.message,
+      });
+    }
+  };
+
+  const handleEdit = (property: Property) => {
+    setFormData({
+      title: property.title,
+      price: property.price,
+      type: property.type,
+      address: property.address,
+      latitude: property.latitude,
+      longitude: property.longitude,
+      bedrooms: property.bedrooms,
+      area: property.area,
+    });
+    setEditingId(property.id);
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Tem certeza que deseja excluir esta propriedade?')) return;
+
+    const { error } = await supabase.from('properties').delete().eq('id', id);
+
+    if (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Erro ao excluir',
+        description: error.message,
+      });
+      return;
+    }
+
+    toast({ title: 'Propriedade excluída com sucesso!' });
+    loadProperties();
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    navigate('/auth');
+  };
+
+  if (loading) {
+    return <div className="min-h-screen flex items-center justify-center">Carregando...</div>;
+  }
+
+  return (
+    <div className="min-h-screen bg-background p-6">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex justify-between items-center mb-8">
+          <h1 className="text-3xl font-bold bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
+            Painel Administrativo
+          </h1>
+          <div className="flex gap-4">
+            <Button variant="outline" onClick={() => navigate('/')}>
+              Ver mapa público
+            </Button>
+            <Button variant="outline" onClick={handleLogout}>
+              Sair
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>{editingId ? 'Editar' : 'Adicionar'} Propriedade</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="title">Título</Label>
+                  <Input
+                    id="title"
+                    value={formData.title}
+                    onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="price">Preço</Label>
+                  <Input
+                    id="price"
+                    value={formData.price}
+                    onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+                    placeholder="R$ 1.000.000"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="type">Tipo</Label>
+                  <Input
+                    id="type"
+                    value={formData.type}
+                    onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="address">Endereço</Label>
+                  <Input
+                    id="address"
+                    value={formData.address}
+                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="latitude">Latitude</Label>
+                    <Input
+                      id="latitude"
+                      type="number"
+                      step="0.0001"
+                      value={formData.latitude}
+                      onChange={(e) => setFormData({ ...formData, latitude: parseFloat(e.target.value) })}
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="longitude">Longitude</Label>
+                    <Input
+                      id="longitude"
+                      type="number"
+                      step="0.0001"
+                      value={formData.longitude}
+                      onChange={(e) => setFormData({ ...formData, longitude: parseFloat(e.target.value) })}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="bedrooms">Quartos</Label>
+                    <Input
+                      id="bedrooms"
+                      type="number"
+                      value={formData.bedrooms}
+                      onChange={(e) => setFormData({ ...formData, bedrooms: parseInt(e.target.value) })}
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="area">Área (m²)</Label>
+                    <Input
+                      id="area"
+                      type="number"
+                      value={formData.area}
+                      onChange={(e) => setFormData({ ...formData, area: parseFloat(e.target.value) })}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" className="w-full">
+                  {editingId ? 'Atualizar' : 'Adicionar'} Propriedade
+                </Button>
+
+                {editingId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => {
+                      setEditingId(null);
+                      setFormData({
+                        title: '',
+                        price: '',
+                        type: 'Apartamento',
+                        address: '',
+                        latitude: -23.5505,
+                        longitude: -46.6333,
+                        bedrooms: 2,
+                        area: 100,
+                      });
+                    }}
+                  >
+                    Cancelar edição
+                  </Button>
+                )}
+              </form>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-4">
+            <h2 className="text-xl font-semibold">Propriedades Cadastradas ({properties.length})</h2>
+            <div className="space-y-3 max-h-[600px] overflow-y-auto">
+              {properties.map((property) => (
+                <Card key={property.id}>
+                  <CardContent className="p-4">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <h3 className="font-semibold">{property.title}</h3>
+                        <p className="text-primary font-bold">{property.price}</p>
+                        <p className="text-sm text-muted-foreground">{property.address}</p>
+                        <p className="text-sm">
+                          {property.bedrooms} quartos • {property.area}m²
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => handleEdit(property)}>
+                          Editar
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => handleDelete(property.id)}
+                        >
+                          Excluir
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Admin;
+
